@@ -2428,3 +2428,97 @@ test('one click on the band toggles ultracode and back', async () => {
     globalThis.setInterval = originalSetInterval
   }
 })
+
+test('one click on the band hands /rc to the host and the transcript reports the state', async () => {
+  const { register } = await loadModule()
+  const env = engine(async () => ok(10))
+  const transcript = join(env.root, 'projects', '-tmp-work', 's1.jsonl')
+  mkdirSync(join(env.root, 'projects', '-tmp-work'), { recursive: true })
+  const write = async (entry: Record<string, unknown>) => {
+    const before = await Bun.file(transcript).text().catch(() => '')
+    await Bun.write(transcript, `${before}${JSON.stringify(entry)}\n`)
+  }
+  await write({
+    type: 'assistant',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'ready' }] },
+    timestamp: new Date(env.now()).toISOString(),
+    sessionId: 's1',
+  })
+  let render: any
+  const registration = { catch: () => registration }
+  register((event: string, filter: any, handler: any) => {
+    if (filter.component === 'AbovePrompt') render = handler
+    return registration
+  })
+  const sent: string[] = []
+  const $: any = {
+    ...env.$,
+    agent: { list: async () => [] },
+    fs: { ...env.$.fs, list: async () => [] },
+    session: {
+      id: async () => 's1',
+      model: async () => 'qoder/dfmodel',
+      root: async () => '/tmp/work',
+      cwd: async () => '/tmp/work',
+      usage: async () => ({ context: { tokens: 42_000, window: 258_000 } }),
+    },
+    ui: {
+      resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button' }),
+      invalidate: async () => undefined,
+      status: async () => undefined,
+    },
+    command: {
+      run: async (e: any) => {
+        sent.push(`/${e.command} ${e.args ?? ''}`.trim())
+        // What the host writes once the /rc dialog comes to a state.
+        await write({
+          type: 'bridge-session',
+          sessionId: 's1',
+          bridgeSessionId: sent.length === 1 ? 'cse_test0001' : '',
+          lastSequenceNum: 0,
+        })
+        return { text: '' }
+      },
+    },
+  }
+  const originalH = globalThis.h
+  const originalSetInterval = globalThis.setInterval
+  globalThis.h = ((type: any, props: any, ...children: any[]) => ({ type, props, children })) as any
+  globalThis.setInterval = (() => 1) as any
+  const text = (node: any): string => {
+    if (node == null || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(text).join('')
+    return text(node.children ?? node.props?.children)
+  }
+  const press = (node: any, key: string): (() => Promise<void>) | undefined => {
+    if (node == null || typeof node !== 'object') return undefined
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = press(child, key)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (node.type === 'Button' && node.props?.key === key) return node.props.onPress
+    return press(node.children, key)
+  }
+
+  try {
+    const band = await render($, { props: { hasSurvey: false, bodyColumns: 80 } }, async () => undefined)
+    expect(text(band)).toContain('rc off')
+    await press(band, 'rc')!()
+    expect(sent).toEqual(['/rc'])
+    env.advance(6_000)
+    const on = await render($, { props: { hasSurvey: false, bodyColumns: 80 } }, async () => undefined)
+    expect(text(on)).toContain('rc on')
+    await press(on, 'rc')!()
+    expect(sent).toEqual(['/rc', '/rc'])
+    env.advance(6_000)
+    const off = await render($, { props: { hasSurvey: false, bodyColumns: 80 } }, async () => undefined)
+    expect(text(off)).toContain('rc off')
+  } finally {
+    globalThis.h = originalH
+    globalThis.setInterval = originalSetInterval
+  }
+})

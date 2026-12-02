@@ -1810,6 +1810,47 @@ async function setUltra($: EngineInterface, active: boolean): Promise<void> {
   ultraOverride = { session, until: now + ULTRA_OVERRIDE_MS, on: active }
 }
 
+// Remote Control writes a bridge-session record into the transcript when it starts, again as it syncs, and once
+// more with an empty id when it stops, so the latest record in the tail carries the live state.
+// shortcut: private transcript format, and the records carry no timestamp, so an on-record left by a crashed
+// process reads as on until the resumed one writes the state it really starts with.
+type RcScan = { path: string; size: number; mtimeMs: number; at: number; on: boolean | undefined }
+let rcScan: RcScan | undefined
+const RC_SCAN_MS = 3_000
+
+async function transcriptRc($: EngineInterface, dir: string): Promise<boolean | undefined> {
+  const path = `${dir}.jsonl`
+  const now = await $.clock.now().catch(() => Date.now())
+  const stat = await $.fs.stat(path).catch(() => undefined)
+  if (stat === undefined) return undefined
+  const held = rcScan?.path === path ? rcScan : undefined
+  if (held !== undefined) {
+    if (held.size === stat.size && held.mtimeMs === stat.mtimeMs) return held.on
+    // A turn rewrites the transcript constantly; this window is enough to spot an /rc the person ran.
+    if (now - held.at < RC_SCAN_MS) return held.on
+  }
+  const text = await tailText($, path)
+  if (text === undefined) return held?.on
+  let on = held?.on
+  for (const line of text.split('\n')) {
+    if (!line.includes('"type":"bridge-session"')) continue
+    try {
+      const id = JSON.parse(line)?.bridgeSessionId
+      if (typeof id === 'string') on = id !== ''
+    } catch {
+      // the window may start mid-line
+    }
+  }
+  rcScan = { path, size: stat.size, mtimeMs: stat.mtimeMs, at: now, on }
+  return on
+}
+
+async function rcMode($: EngineInterface): Promise<boolean> {
+  const dir = await sessionDir($).catch(() => '')
+  if (dir === '') return false
+  return (await transcriptRc($, dir).catch(() => undefined)) ?? false
+}
+
 export const register: Register = on => {
   let ticker: ReturnType<typeof setInterval> | undefined
   let beat: ReturnType<typeof setInterval> | undefined
@@ -1867,6 +1908,17 @@ export const register: Register = on => {
         return
       }
       await setUltra($, !active).catch(() => undefined)
+      await $.ui.invalidate('ui.render').catch(() => undefined)
+    }
+    // /rc is a dialog command, so the click hands it to the host the way typing it would; the transcript's
+    // bridge-session record reports what the dialog came to.
+    const rcOn = await rcMode($).catch(() => undefined)
+    const toggleRc = async () => {
+      const ran = await $.command.run({ command: 'rc' }).catch(() => undefined)
+      if (ran === undefined) {
+        $.ui.status('rc: /rc failed')
+        return
+      }
       await $.ui.invalidate('ui.render').catch(() => undefined)
     }
     // The auto-compact window is the real pressure point, unlike the 70/90 quota thresholds.
@@ -1945,6 +1997,11 @@ export const register: Register = on => {
       <Button key="ultra" plain onPress={toggleUltra}>
         <Text bold color={ultraOn === true ? 'suggestion' : undefined} dimColor={ultraOn !== true}>
           {ultraOn === true ? 'uc on' : 'uc off'}
+        </Text>
+      </Button>,
+      <Button key="rc" plain onPress={toggleRc}>
+        <Text bold color={rcOn === true ? 'suggestion' : undefined} dimColor={rcOn !== true}>
+          {rcOn === true ? 'rc on' : 'rc off'}
         </Text>
       </Button>,
     ]

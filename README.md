@@ -41,6 +41,10 @@ Claude Code's built-in agent UI does not cover background work well:
 
 - **Chip** — `uc on` / `uc off` in the band. A click runs `/effort ultracode on` or `/effort ultracode off` and leaves the effort level alone. The label follows `/effort` commands typed in the session, which the band reads from the transcript; ultracode is session-only, so state from a previous process is ignored.
 
+### Remote Control
+
+- **Chip** — `rc on` / `rc off` in the band. A click runs `/rc` the way typing it would, so the host's own dialog stays the only thing that changes Remote Control. The label follows the `bridge-session` records Claude Code writes into the session transcript: the latest one names the live bridge, or carries an empty id once Remote Control is off.
+
 **Agents pane** — opened by clicking the `N wf · M agents` badge.
 
 ![Agents pane](assets/side-panel.png)
@@ -109,7 +113,7 @@ Proxy database defaults:
 
 - **Claude account** — `GET https://api.anthropic.com/api/oauth/usage` with the OAuth token from the macOS Keychain or `$CLAUDE_CONFIG_DIR/.credentials.json`. The plan comes from `subscriptionType` + `rateLimitTier`.
 - **Local proxy** — the newest EasyCLIProxyAPI usage record, which carries the upstream quota headers (`X-Codex-*`). The band reads it with `sqlite3`.
-- **Agents and workflows** — Claude Code does not expose workflows through the plugin API, so the band reads the session's own files under `$CLAUDE_CONFIG_DIR/projects/<project>/<session>/`: `subagents/agent-*.jsonl` (+ `.meta.json`), `subagents/workflows/<run>/journal.jsonl`, `subagents/workflows/<run>/agent-*.jsonl`, `workflows/<run>.json`, `workflows/scripts/*.js` and the session transcript `<session>.jsonl` (for task ids and the `/effort` state behind the `uc` chip).
+- **Agents and workflows** — Claude Code does not expose workflows through the plugin API, so the band reads the session's own files under `$CLAUDE_CONFIG_DIR/projects/<project>/<session>/`: `subagents/agent-*.jsonl` (+ `.meta.json`), `subagents/workflows/<run>/journal.jsonl`, `subagents/workflows/<run>/agent-*.jsonl`, `workflows/<run>.json`, `workflows/scripts/*.js` and the session transcript `<session>.jsonl` (for task ids and the `/effort` and Remote Control state behind the `uc` and `rc` chips).
 
 Usage is cached across all Claude Code windows through a lock file, so simultaneous windows make one request instead of one each. A `429` without `Retry-After` backs off 5 minutes; a valid `Retry-After` (seconds or HTTP date) is honored, capped at 1 hour.
 
